@@ -629,7 +629,7 @@ impl<'a> Render<'a, '_> {
                                 paragraph.has_rich_text = true;
                             }
                         }
-                        TagKind::Image { cell_width, is_centered } => self.print_image(value, cell_width, is_centered),
+                        TagKind::Image { cell_width, cell_height, is_centered } => self.print_image(value, cell_width, cell_height, is_centered),
                         TagKind::Raw | TagKind::RawRun | TagKind::Open { .. } | TagKind::Close | TagKind::FullTable | TagKind::GridOpen => {}
                         TagKind::Include | TagKind::SegmentOpen { .. } | TagKind::IncludeSegment { .. } | TagKind::Section(_) => {}
                     }
@@ -824,7 +824,7 @@ impl<'a> Render<'a, '_> {
         }
     }
 
-    fn print_image(&mut self, value: Option<&Value>, cell_width: Option<f64>, is_centered: bool) {
+    fn print_image(&mut self, value: Option<&Value>, cell_width: Option<f64>, cell_height: Option<f64>, is_centered: bool) {
         let Some(value) = value.filter(|value| is_truthy(value)) else { return };
         let Some(image) = self.hooks.image(self.part, value) else { return };
         let properties = self.hooks.image_properties(self.part, value, &image);
@@ -837,8 +837,8 @@ impl<'a> Render<'a, '_> {
             None => {
                 let (body_width, body_height) = body_or_default(self.template.body.or(self.state.body));
                 let width = cell_width.unwrap_or(body_width) * self.state.container_fill;
-                let height = body_height * self.state.container_fill;
-                drawing_size(&image, width, cell_width.is_some(), height)
+                let height = cell_height.or_else(|| cell_width.is_none().then_some(body_height)).map(|height| height * self.state.container_fill);
+                drawing_size(&image, width, height)
             }
         };
         let xml = self.image_xml(image, value, &properties, (width, height), None);

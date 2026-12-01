@@ -113,12 +113,12 @@ impl MediaUse {
 }
 
 /// The drawing an image tag prints, in pixels: `width` wide, its height from the image's shape.
-/// Outside a table cell it also fits the page's height.
-pub(crate) fn drawing_size(image: &Image, width: f64, is_in_cell: bool, body_height: f64) -> (f64, f64) {
+/// A known height also bounds the image without changing its proportions.
+pub(crate) fn drawing_size(image: &Image, width: f64, max_height: Option<f64>) -> (f64, f64) {
     let ratio = image.height / image.width;
     let ratio = if ratio.is_finite() && ratio >= 0.0 { ratio } else { 1.0 };
     let height = width * ratio;
-    let fit = if is_in_cell || height <= 0.0 { 1.0 } else { (body_height / height).min(1.0) };
+    let fit = max_height.filter(|_| height > 0.0).map_or(1.0, |max| (max / height).min(1.0));
     let limit = MAX_WORD_IMAGE_EMU / EMU_PER_PX;
     let width = (width * fit).min(limit).min(limit / ratio);
     (width, width * ratio)

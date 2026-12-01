@@ -55,7 +55,7 @@ fn fits_exact_row_height() {
 }
 
 #[test]
-fn reserves_cell_and_paragraph_space() {
+fn reserves_cell_paragraph_space() {
     let body = photo_table("<w:trHeight w:val=\"3000\" w:hRule=\"exact\"/>", "<w:tcMar><w:top w:w=\"120\" w:type=\"dxa\"/><w:bottom w:w=\"180\" w:type=\"dxa\"/></w:tcMar>", "<w:spacing w:before=\"150\" w:after=\"300\"/>");
     let xml = fill_photo(&body, None);
 
@@ -63,7 +63,7 @@ fn reserves_cell_and_paragraph_space() {
 }
 
 #[test]
-fn cell_margins_override_table_margins() {
+fn cell_overrides_table_margins() {
     let body = photo_table("<w:trHeight w:val=\"3000\" w:hRule=\"exact\"/>", "<w:tcMar><w:top w:w=\"0\" w:type=\"dxa\"/></w:tcMar>", "")
         .replacen("<w:tbl>", "<w:tbl><w:tblPr><w:tblCellMar><w:top w:w=\"180\" w:type=\"dxa\"/><w:bottom w:w=\"120\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr>", 1);
     let xml = fill_photo(&body, None);
@@ -80,7 +80,7 @@ fn minimum_and_auto_rows_grow() {
 }
 
 #[test]
-fn nested_table_does_not_use_outer_height() {
+fn nested_ignores_outer_row() {
     let inner = photo_table("", "", "");
     let body = format!("<w:tbl><w:tr><w:trPr><w:trHeight w:val=\"3000\" w:hRule=\"exact\"/></w:trPr><w:tc>{inner}<w:p/></w:tc></w:tr></w:tbl>");
     let xml = fill_photo(&body, None);
@@ -89,9 +89,35 @@ fn nested_table_does_not_use_outer_height() {
 }
 
 #[test]
-fn explicit_size_bypasses_row_fitting() {
+fn explicit_size_bypasses_row() {
     let body = photo_table("<w:trHeight w:val=\"3000\" w:hRule=\"exact\"/>", "", "");
     let xml = fill_photo(&body, ImageSize::pixels(400.0, 300.0));
 
     assert!(xml.contains("<wp:extent cx=\"3810000\" cy=\"2857500\"/>"), "{xml}");
+}
+
+#[test]
+fn exact_rows_keep_width_limit() {
+    let body = photo_table("<w:trHeight w:val=\"9000\" w:hRule=\"exact\"/>", "", "");
+    let xml = fill_photo(&body, None);
+
+    assert!(xml.contains("<wp:extent cx=\"3619500\" cy=\"2714625\"/>"), "{xml}");
+}
+
+#[test]
+fn ignores_old_row_spacing() {
+    let row = "<w:trHeight w:val=\"3000\" w:hRule=\"exact\"/><w:trPrChange><w:trPr><w:trHeight w:val=\"600\" w:hRule=\"exact\"/></w:trPr></w:trPrChange>";
+    let paragraph = "<w:pPrChange><w:pPr><w:spacing w:before=\"1800\"/></w:pPr></w:pPrChange>";
+    let xml = fill_photo(&photo_table(row, "", paragraph), None);
+
+    assert!(xml.contains("<wp:extent cx=\"2413000\" cy=\"1809750\"/>"), "{xml}");
+}
+
+#[test]
+fn textbox_ignores_outer_row() {
+    let textbox = "<w:p><w:r><w:pict><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>{%photo}</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>";
+    let body = format!("<w:tbl><w:tr><w:trPr><w:trHeight w:val=\"3000\" w:hRule=\"exact\"/></w:trPr><w:tc><w:tcPr><w:tcW w:w=\"6000\" w:type=\"dxa\"/></w:tcPr>{textbox}</w:tc></w:tr></w:tbl>");
+    let xml = fill_photo(&body, None);
+
+    assert!(xml.contains("<wp:extent cx=\"3619500\" cy=\"2714625\"/>"), "{xml}");
 }

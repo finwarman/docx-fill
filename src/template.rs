@@ -19,6 +19,11 @@ const PARAGRAPH: &str = "w:p";
 const TEXT: &str = "w:t";
 const CELL: &str = "w:tc";
 const ROW: &str = "w:tr";
+const TABLE: &str = "w:tbl";
+const TEXT_BOX: &str = "w:txbxContent";
+const ROW_HEIGHT: &str = "w:trHeight";
+const PARAGRAPH_SPACING: &str = "w:spacing";
+const EXACT_HEIGHT: &str = "exact";
 const RUN: &str = "w:r";
 const RUN_PROPS: &str = "w:rPr";
 const BREAK: &str = "w:br";
@@ -56,7 +61,7 @@ pub(crate) enum TagKind {
     RichText { is_block: bool, container_width: HtmlWidth },
     /// `{%name}` or `{%%name}`: an image filling its table cell, else the page's width. With
     /// centred images on, `{%%name}` centres its paragraph.
-    Image { cell_width: Option<f64>, is_centered: bool },
+    Image { cell_width: Option<f64>, cell_height: Option<f64>, is_centered: bool },
     /// `{:stylepar name}`, `{:stylerow name}`, `{:stylerun name}`, `{:stylebullets name}`,
     /// `{:styleshape name}` or `{:stylestart name}`.
     Style(StyleTarget),
@@ -373,9 +378,13 @@ impl Template {
 
         let cells = find_each_enclosing(&parts, CELL);
         let html_widths = read_html_widths(&parts, &tags, fallback_width, cell_margins);
+        let image_heights = read_image_heights(&parts, &tags);
         for (index, tag) in tags.iter_mut().enumerate() {
             match &mut tag.kind {
-                TagKind::Image { cell_width, .. } => *cell_width = read_cell_width(&parts, &cells, tag.part),
+                TagKind::Image { cell_width, cell_height, .. } => {
+                    *cell_width = read_cell_width(&parts, &cells, tag.part);
+                    *cell_height = image_heights[index];
+                }
                 TagKind::RichText { container_width, .. } => *container_width = html_widths[index],
                 TagKind::Value if options.linebreaks || options.extensions.comments => tag.run_props = read_run_props(&parts, tag.part),
                 TagKind::Footnote => tag.run_props = read_run_props(&parts, tag.part),
@@ -773,8 +782,8 @@ pub(crate) fn read_tag(text: &str, options: &FillOptions) -> (TagKind, String) {
         (&prefixes.word_run, options.extensions.word_run, TagKind::RawRun),
         (&prefixes.html, options.extensions.rich_text, TagKind::RichText { is_block: false, container_width: HtmlWidth::Page }),
         (&prefixes.block_html, options.extensions.rich_text, TagKind::RichText { is_block: true, container_width: HtmlWidth::Page }),
-        (&prefixes.image, options.extensions.images, TagKind::Image { cell_width: None, is_centered: false }),
-        (&prefixes.centered_image, options.extensions.images, TagKind::Image { cell_width: None, is_centered: options.extensions.centered_images }),
+        (&prefixes.image, options.extensions.images, TagKind::Image { cell_width: None, cell_height: None, is_centered: false }),
+        (&prefixes.centered_image, options.extensions.images, TagKind::Image { cell_width: None, cell_height: None, is_centered: options.extensions.centered_images }),
     ];
     let found = kinds.into_iter().filter(|(prefix, enabled, _)| *enabled && text.starts_with(prefix.as_str())).max_by_key(|(prefix, _, _)| prefix.len());
     let named = |kind: TagKind, rest: &str| {
@@ -955,7 +964,7 @@ fn read_html_widths(parts: &[Part], tags: &[Tag], fallback_width: Option<f64>, c
                 let end = parts[at + 1..].iter().position(|part| matches!(part, Part::Element { kind, name, .. } if name == ROW || (name == "w:tbl" && *kind == ElementKind::Close))).map_or(parts.len(), |end| at + 1 + end);
                 let properties = &parts[at..end];
                 let explicit = property_width(properties, "w:tblPr", "w:tblW", container);
-                let margins = read_cell_margins(properties, "w:tblCellMar");
+                let margins = read_cell_margins(properties, "w:tblCellMar", MarginAxis::Horizontal);
                 let margins = [margins[0].unwrap_or(cell_margins[0]), margins[1].unwrap_or(cell_margins[1])];
                 tables.push(HtmlTable { margins, width: explicit.or(container), explicit, grid: read_grid(properties), column: 0 });
             }
@@ -972,7 +981,7 @@ fn read_html_widths(parts: &[Part], tags: &[Tag], fallback_width: Option<f64>, c
                 // Word writes `auto` or `pct` cell widths for autofit tables; the grid still gives the column widths.
                 let grid = table.grid.get(table.column..table.column + span).map(|columns| columns.iter().sum::<f64>() * PX_PER_TWIP);
                 table.column += span;
-                let local = read_cell_margins(properties, "w:tcMar");
+                let local = read_cell_margins(properties, "w:tcMar", MarginAxis::Horizontal);
                 let padding = (0..2).map(|side| local[side].unwrap_or(table.margins[side])).sum::<f64>();
                 let width = property_width(properties, "w:tcPr", "w:tcW", table.width).or(grid).or(table.explicit);
                 cells.push(width.map(|width| (width - padding * PX_PER_TWIP).max(PX_PER_TWIP)));
@@ -1072,11 +1081,14 @@ pub(crate) fn read_default_margins(styles: &str) -> [f64; 2] {
         if name == "w:style" && kind == ElementKind::Close && inside { break; }
         if inside { style.push(Part::Element { kind, name: name.to_string(), raw: raw.to_string() }); }
     }
-    let margins = read_cell_margins(&style, "w:tblCellMar");
+    let margins = read_cell_margins(&style, "w:tblCellMar", MarginAxis::Horizontal);
     [margins[0].unwrap_or(defaults[0]), margins[1].unwrap_or(defaults[1])]
 }
 
-fn read_cell_margins(parts: &[Part], element: &str) -> [Option<f64>; 2] {
+#[derive(Clone, Copy)]
+enum MarginAxis { Horizontal, Vertical }
+
+fn read_cell_margins(parts: &[Part], element: &str, axis: MarginAxis) -> [Option<f64>; 2] {
     let mut margins = [None; 2];
     let mut inside = false;
     let mut changes = 0usize;
@@ -1088,7 +1100,11 @@ fn read_cell_margins(parts: &[Part], element: &str) -> [Option<f64>; 2] {
         if changes > 0 { continue; }
         if name == element { inside = *kind == ElementKind::Open; continue; }
         if !inside || *kind == ElementKind::Close || read_attribute(raw, "w:type").is_some_and(|kind| kind != "dxa") { continue; }
-        let side = match name.as_str() { "w:left" | "w:start" => 0, "w:right" | "w:end" => 1, _ => continue };
+        let side = match (axis, name.as_str()) {
+            (MarginAxis::Horizontal, "w:left" | "w:start") | (MarginAxis::Vertical, "w:top") => 0,
+            (MarginAxis::Horizontal, "w:right" | "w:end") | (MarginAxis::Vertical, "w:bottom") => 1,
+            _ => continue,
+        };
         margins[side] = read_attribute(raw, "w:w").and_then(|value| value.parse::<f64>().ok()).filter(|width| width.is_finite() && *width >= 0.0);
     }
     margins
@@ -1098,6 +1114,84 @@ fn read_cell_margins(parts: &[Part], element: &str) -> [Option<f64>; 2] {
 fn read_cell_width(parts: &[Part], cells: &[Option<(usize, usize)>], at: usize) -> Option<f64> {
     let (start, _) = cells[at]?;
     property_width(&parts[start + 1..at], "w:tcPr", "w:tcW", None)
+}
+
+/// Exact rows cannot grow around a photo. Minimum and auto rows can.
+fn read_image_heights(parts: &[Part], tags: &[Tag]) -> Vec<Option<f64>> {
+    let mut heights = vec![None; tags.len()];
+    if !tags.iter().any(|tag| matches!(tag.kind, TagKind::Image { .. })) { return heights; }
+    let mut tables = Vec::new();
+    let mut rows = Vec::new();
+    let mut cells: Vec<Option<f64>> = Vec::new();
+    let mut paragraphs = Vec::new();
+    for (at, part) in parts.iter().enumerate() {
+        match part {
+            Part::Element { kind: ElementKind::Open, name, .. } if name == TABLE => {
+                let end = property_end(parts, at, &[ROW, TABLE]);
+                tables.push(read_cell_margins(&parts[at + 1..end], "w:tblCellMar", MarginAxis::Vertical));
+            }
+            Part::Element { kind: ElementKind::Close, name, .. } if name == TABLE => { tables.pop(); }
+            Part::Element { kind: ElementKind::Open, name, .. } if name == ROW => {
+                let end = property_end(parts, at, &[CELL, ROW]);
+                rows.push(read_row_height(&parts[at + 1..end]));
+            }
+            Part::Element { kind: ElementKind::Close, name, .. } if name == ROW => { rows.pop(); }
+            Part::Element { kind: ElementKind::Open, name, .. } if name == CELL => {
+                let end = property_end(parts, at, &[PARAGRAPH, TABLE, CELL]);
+                let local = read_cell_margins(&parts[at + 1..end], "w:tcMar", MarginAxis::Vertical);
+                let table = tables.last().copied().unwrap_or([None; 2]);
+                let padding: f64 = (0..2).map(|side| local[side].or(table[side]).unwrap_or(0.0)).sum();
+                cells.push(rows.last().copied().flatten().map(|height| height - padding));
+            }
+            Part::Element { kind: ElementKind::Close, name, .. } if name == CELL => { cells.pop(); }
+            Part::Element { kind: ElementKind::Open, name, .. } if name == TEXT_BOX => cells.push(None),
+            Part::Element { kind: ElementKind::Close, name, .. } if name == TEXT_BOX => { cells.pop(); }
+            Part::Element { kind: ElementKind::Open, name, .. } if name == PARAGRAPH => {
+                let end = property_end(parts, at, &[RUN, PARAGRAPH, TABLE]);
+                paragraphs.push(read_image_spacing(&parts[at + 1..end]));
+            }
+            Part::Element { kind: ElementKind::Close, name, .. } if name == PARAGRAPH => { paragraphs.pop(); }
+            Part::Tag(index) if matches!(tags[*index].kind, TagKind::Image { .. }) => {
+                heights[*index] = cells.last().copied().flatten().map(|height| ((height - paragraphs.last().copied().unwrap_or(0.0)) * PX_PER_TWIP).max(PX_PER_TWIP));
+            }
+            _ => {}
+        }
+    }
+    heights
+}
+
+fn property_end(parts: &[Part], start: usize, ends: &[&str]) -> usize {
+    parts[start + 1..].iter().position(|part| matches!(part, Part::Element { name, .. } if ends.contains(&name.as_str()))).map_or(parts.len(), |at| start + 1 + at)
+}
+
+fn read_row_height(parts: &[Part]) -> Option<f64> {
+    let mut changes = 0usize;
+    for part in parts {
+        let Part::Element { kind, name, raw } = part else { continue };
+        if name.ends_with("PrChange") {
+            match kind { ElementKind::Open => changes += 1, ElementKind::Close => changes = changes.saturating_sub(1), _ => {} }
+        }
+        if changes > 0 || name != ROW_HEIGHT || *kind == ElementKind::Close { continue; }
+        if read_attribute(raw, "w:hRule") != Some(EXACT_HEIGHT) { return None; }
+        return read_attribute(raw, "w:val")?.parse::<f64>().ok().filter(|value| value.is_finite() && *value > 0.0);
+    }
+    None
+}
+
+fn read_image_spacing(parts: &[Part]) -> f64 {
+    let mut changes = 0usize;
+    for part in parts {
+        let Part::Element { kind, name, raw } = part else { continue };
+        if name.ends_with("PrChange") {
+            match kind { ElementKind::Open => changes += 1, ElementKind::Close => changes = changes.saturating_sub(1), _ => {} }
+        }
+        if changes > 0 || name != PARAGRAPH_SPACING || *kind == ElementKind::Close { continue; }
+        return [("w:before", "w:beforeAutospacing", "w:beforeLines"), ("w:after", "w:afterAutospacing", "w:afterLines")].iter().map(|(value, automatic, lines)| {
+            if matches!(read_attribute(raw, automatic), Some("1" | "true" | "on")) || read_attribute(raw, lines).is_some() { return 0.0; }
+            read_attribute(raw, value).and_then(|value| value.parse::<f64>().ok()).filter(|value| value.is_finite() && *value >= 0.0).unwrap_or(0.0)
+        }).sum();
+    }
+    0.0
 }
 
 fn property_width(parts: &[Part], container: &str, width: &str, parent: Option<f64>) -> Option<f64> {
