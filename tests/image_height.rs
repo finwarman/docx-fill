@@ -108,7 +108,8 @@ fn exact_rows_keep_width_limit() {
 fn ignores_old_row_spacing() {
     let row = "<w:trHeight w:val=\"3000\" w:hRule=\"exact\"/><w:trPrChange><w:trPr><w:trHeight w:val=\"600\" w:hRule=\"exact\"/></w:trPr></w:trPrChange>";
     let paragraph = "<w:pPrChange><w:pPr><w:spacing w:before=\"1800\"/></w:pPr></w:pPrChange>";
-    let xml = fill_photo(&photo_table(row, "", paragraph), None);
+    let cell = "<w:tcPrChange><w:tcPr><w:vMerge w:val=\"restart\"/></w:tcPr></w:tcPrChange>";
+    let xml = fill_photo(&photo_table(row, cell, paragraph), None);
 
     assert!(xml.contains("<wp:extent cx=\"2413000\" cy=\"1809750\"/>"), "{xml}");
 }
@@ -117,6 +118,15 @@ fn ignores_old_row_spacing() {
 fn textbox_ignores_outer_row() {
     let textbox = "<w:p><w:r><w:pict><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>{%photo}</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>";
     let body = format!("<w:tbl><w:tr><w:trPr><w:trHeight w:val=\"3000\" w:hRule=\"exact\"/></w:trPr><w:tc><w:tcPr><w:tcW w:w=\"6000\" w:type=\"dxa\"/></w:tcPr>{textbox}</w:tc></w:tr></w:tbl>");
+    let xml = fill_photo(&body, None);
+
+    assert!(xml.contains("<wp:extent cx=\"3619500\" cy=\"2714625\"/>"), "{xml}");
+}
+
+#[test]
+fn vertical_merge_keeps_width() {
+    let body = photo_table("<w:trHeight w:val=\"3000\" w:hRule=\"exact\"/>", "<w:vMerge w:val=\"restart\"/>", "")
+        .replace("</w:tbl>", "<w:tr><w:trPr><w:trHeight w:val=\"3000\" w:hRule=\"exact\"/></w:trPr><w:tc><w:tcPr><w:tcW w:w=\"6000\" w:type=\"dxa\"/><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>");
     let xml = fill_photo(&body, None);
 
     assert!(xml.contains("<wp:extent cx=\"3619500\" cy=\"2714625\"/>"), "{xml}");
