@@ -22,6 +22,7 @@ const ROW: &str = "w:tr";
 const TABLE: &str = "w:tbl";
 const TEXT_BOX: &str = "w:txbxContent";
 const ROW_HEIGHT: &str = "w:trHeight";
+const VERTICAL_MERGE: &str = "w:vMerge";
 const PARAGRAPH_SPACING: &str = "w:spacing";
 const EXACT_HEIGHT: &str = "exact";
 const RUN: &str = "w:r";
@@ -1138,6 +1139,7 @@ fn read_image_heights(parts: &[Part], tags: &[Tag]) -> Vec<Option<f64>> {
             Part::Element { kind: ElementKind::Close, name, .. } if name == ROW => { rows.pop(); }
             Part::Element { kind: ElementKind::Open, name, .. } if name == CELL => {
                 let end = property_end(parts, at, &[PARAGRAPH, TABLE, CELL]);
+                if has_vertical_merge(&parts[at + 1..end]) { cells.push(None); continue; }
                 let local = read_cell_margins(&parts[at + 1..end], "w:tcMar", MarginAxis::Vertical);
                 let table = tables.last().copied().unwrap_or([None; 2]);
                 let padding: f64 = (0..2).map(|side| local[side].or(table[side]).unwrap_or(0.0)).sum();
@@ -1162,6 +1164,18 @@ fn read_image_heights(parts: &[Part], tags: &[Tag]) -> Vec<Option<f64>> {
 
 fn property_end(parts: &[Part], start: usize, ends: &[&str]) -> usize {
     parts[start + 1..].iter().position(|part| matches!(part, Part::Element { name, .. } if ends.contains(&name.as_str()))).map_or(parts.len(), |at| start + 1 + at)
+}
+
+fn has_vertical_merge(parts: &[Part]) -> bool {
+    let mut changes = 0usize;
+    for part in parts {
+        let Part::Element { kind, name, .. } = part else { continue };
+        if name == "w:tcPrChange" {
+            match kind { ElementKind::Open => changes += 1, ElementKind::Close => changes = changes.saturating_sub(1), _ => {} }
+        }
+        if changes == 0 && name == VERTICAL_MERGE && matches!(kind, ElementKind::Open | ElementKind::SelfClosing) { return true; }
+    }
+    false
 }
 
 fn read_row_height(parts: &[Part]) -> Option<f64> {
