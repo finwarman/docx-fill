@@ -110,6 +110,8 @@ An image tag in an existing picture's alt text or name replaces that picture. It
 
 Automatic sizing preserves aspect ratio and fits the containing cell or page, with a 5% inset. `FillHooks::image_size` can return an explicit `ImageSize`; `None` keeps automatic sizing.
 
+Exact-height table rows also limit automatic image height. Direct table/cell padding and paragraph spacing reduce the available height. Minimum-height and auto rows can grow. Vertically merged cells retain width-only sizing because their combined height is not resolved. This sizes each image separately; it does not allocate space between several blocks in one cell or resolve inherited paragraph spacing.
+
 ```rust
 use docx_fill::{ImageLength, ImageSize};
 
